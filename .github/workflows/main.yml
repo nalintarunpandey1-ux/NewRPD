@@ -11,25 +11,17 @@ jobs:
     steps:
       - name: Configure Core RDP Settings
         run: |
-          # Enable Remote Desktop and disable Network Level Authentication
+          # Enable RDP and disable Network Level Authentication
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Force
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 0 -Force
 
-          # Allow RDP firewall rule
-          netsh advfirewall firewall delete rule name="RDP-Tailscale"
-          netsh advfirewall firewall add rule name="RDP-Tailscale" dir=in action=allow protocol=TCP localport=3389
-
+          # Allow RDP through firewall
+          netsh advfirewall firewall delete rule name="RDP-Allow"
+          netsh advfirewall firewall add rule name="RDP-Allow" dir=in action=allow protocol=TCP localport=3389
           Restart-Service -Name TermService -Force
 
-      - name: Enable GPU (WARP Software Renderer)
-        run: |
-          Write-Host "Enabling Microsoft WARP software GPU..."
-          reg add "HKLM\SOFTWARE\Microsoft\Direct3D" /v UseWARP /t REG_DWORD /d 1 /f
-          reg add "HKLM\SOFTWARE\Microsoft\Direct3D" /v ForceDriverVersion /t REG_SZ /d "WARP" /f
-          Write-Host "GPU Emulation Enabled ✅"
-
-      - name: Create RDP User with Secure Password
+      - name: Create RDP User
         run: |
           Add-Type -AssemblyName System.Security
           $charSet = @{
@@ -81,6 +73,42 @@ jobs:
           }
           Write-Host "TCP connectivity successful!"
 
+      # 🆕 Step 1: Enable Fake GPU (WARP)
+      - name: Enable Fake GPU (WARP)
+        run: |
+          Write-Host "Enabling Microsoft WARP software GPU..."
+          reg add "HKLM\SOFTWARE\Microsoft\Direct3D" /v UseWARP /t REG_DWORD /d 1 /f
+          reg add "HKLM\SOFTWARE\Microsoft\Direct3D" /v ForceDriverVersion /t REG_SZ /d "WARP" /f
+          Write-Host "Fake GPU Enabled ✅"
+          Write-Host "You can now launch most games without GPU errors (performance will depend on CPU)."
+
+      # 🆕 Step 2: Install DirectX Runtime
+      - name: Install DirectX Runtime
+        run: |
+          Write-Host "Installing DirectX Runtime..."
+          $dxUrl = "https://download.microsoft.com/download/1/9/C/19C5AC46-34AD-4D89-BD8B-6C3D7B0C41E7/directx_Jun2010_redist.exe"
+          $dxPath = "$env:TEMP\directx_redist.exe"
+          Invoke-WebRequest -Uri $dxUrl -OutFile $dxPath
+          Start-Process -FilePath $dxPath -ArgumentList "/Q /T:$env:TEMP\DXSETUP" -Wait
+          Start-Process -FilePath "$env:TEMP\DXSETUP\DXSETUP.exe" -ArgumentList "/silent" -Wait
+          Write-Host "DirectX installed ✅"
+
+      # 🆕 Step 3: Install All VC++ Redistributables
+      - name: Install Visual C++ Redistributables
+        run: |
+          Write-Host "Installing Visual C++ Redistributables..."
+          $vcVersions = @(
+            "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+            "https://aka.ms/vs/17/release/vc_redist.x86.exe"
+          )
+          foreach ($url in $vcVersions) {
+            $file = "$env:TEMP\$(Split-Path $url -Leaf)"
+            Invoke-WebRequest -Uri $url -OutFile $file
+            Start-Process -FilePath $file -ArgumentList "/install", "/quiet", "/norestart" -Wait
+          }
+          Write-Host "All VC++ Redistributables installed ✅"
+
+      # Keep RDP open
       - name: Maintain Connection
         run: |
           Write-Host "`n=== RDP ACCESS ==="
@@ -89,6 +117,6 @@ jobs:
           Write-Host "Password: $(echo $env:RDP_CREDS)"
           Write-Host "==================`n"
           while ($true) {
-              Write-Host "[$(Get-Date)] RDP Active - Use Ctrl+C in workflow to terminate"
+              Write-Host "[$(Get-Date)] RDP Active - Use Ctrl+C to stop workflow"
               Start-Sleep -Seconds 300
           }
